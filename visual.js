@@ -37,12 +37,53 @@ overlay.onpointermove=e=>{if(!start)return;let p=coords(e);Object.assign(draft,{
 overlay.onpointerup=e=>{if(!start)return;let p=coords(e);Object.assign(draft,{x:Math.min(p.x,start.x),y:Math.min(p.y,start.y),w:Math.abs(p.x-start.x),h:Math.abs(p.y-start.y)});if(draft.w>.008&&draft.h>.008){draft.id=++serial;regions.push(draft);$("#regionName").value=""}draft=null;start=null;drawOverlay();renderRegions();diagnose()};overlay.onpointercancel=()=>{start=null;draft=null;drawOverlay()};
 function metric(r){let {w,h,val}=analysis,x0=Math.min(w-1,Math.floor(r.x*w)),x1=Math.min(w,Math.max(x0+1,Math.ceil((r.x+r.w)*w))),y0=Math.min(h-1,Math.floor(r.y*h)),y1=Math.min(h,Math.max(y0+1,Math.ceil((r.y+r.h)*h)));let sum=0,peak=0,n=0;for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){let v=val[y*w+x];sum+=v;peak+=v>.8?1:0;n++}return{score:Math.round(100*sum/n),hot:Math.round(100*peak/n),area:Math.round(1000*r.w*r.h)/10}}
 function renderRegions(){const el=$("#regions");el.innerHTML=regions.map(r=>{const m=metric(r);return '<div class="v-region" data-id="'+r.id+'"><input aria-label="元素名称" class="rn" value="'+esc(r.name)+'"><select class="rl" aria-label="预期层级">'+levels.map((l,i)=>'<option value="'+(i+1)+'" '+(r.level===i+1?"selected":"")+'>'+l+'</option>').join("")+'</select><button class="rd" aria-label="删除标注">×</button><small>相对显著指数 '+m.score+' / 100 · 高响应像素 '+m.hot+'% · 区域占比 '+m.area+'%</small></div>'}).join("")||'<p class="muted">尚未框选元素。</p>';el.querySelectorAll(".v-region").forEach(e=>{const r=regions.find(x=>x.id===+e.dataset.id);e.querySelector(".rn").oninput=ev=>{r.name=ev.target.value;drawOverlay();diagnose()};e.querySelector(".rl").onchange=ev=>{r.level=+ev.target.value;drawOverlay();diagnose()};e.querySelector(".rd").onclick=()=>{regions=regions.filter(x=>x!==r);drawOverlay();renderRegions();diagnose()}})}
+
+/* V1.2: local semantic heuristics; never infer unknown labels as facts. */
+const semanticRules=[
+[/返回当前|回到当前|定位当前/,"定位辅助"],
+[/斗法预设|阵容|编队|配装|战前|出战配置/,"战前准备"],
+[/扫荡|一键领取|快速完成/,"快捷操作"],
+[/挑战次数|剩余次数|体力|消耗|价格|费用|材料/,"执行条件"],
+[/本层特性|关卡特性|抗性|属性|战力|成功率/,"决策信息"],
+[/通关奖励|掉落|收益|奖励预览/,"预期收益"],
+[/排行榜|图鉴|奖赏|帮助|说明/,"独立辅助"],
+[/当前.*层|挑战层|楼层|关卡选择|当前关卡/,"目标选择"],
+[/挑战|开战|开始战斗|升级|突破|购买|确认|领取/,"主操作"],
+[/返回|关闭|取消/,"导航"]
+];
+function semanticRole(r){return semanticRules.find(([re])=>re.test(r.name))?.[1]||"未知"}
+function semanticFindings(rs){
+ const out=[],add=(title,text,type="info")=>out.push({title,text,type});
+ const by=role=>rs.filter(r=>semanticRole(r)===role);
+ const main=by("主操作"), focus=$("#focus").value.trim(),goal=$("#goal").value.trim();
+ const primary=main.find(r=>focus&&focus.includes(r.name))||main.find(r=>goal&&goal.includes(r.name))||(main.length===1?main[0]:null);
+ const center=r=>({x:r.x+r.w/2,y:r.y+r.h/2});
+ const gap=(a,b)=>Math.hypot(Math.max(0,a.x-b.x-b.w,b.x-a.x-a.w),Math.max(0,a.y-b.y-b.h,b.y-a.y-a.h));
+ const unknown=by("未知");
+ if(unknown.length)add("补充功能名称",unknown.map(r=>r.name).join("、")+"：仅凭层级和矩形无法推断功能，请改为实际名称（如斗法预设、当前挑战层）。");
+ if(!goal)add("补充玩家核心目标","不同目标会改变主次关系，例如首次挑战与日常扫荡；以下建议为名称规则推断。");
+ if(main.length>1&&!primary)add("确认唯一主操作",main.map(r=>r.name).join("、")+"：请在预期第一视觉焦点中指定主操作，不自动判定其主次。");
+ for(const r of by("战前准备")){
+ if(primary){const far=gap(r,primary)>.07;add(r.name+" · 战前准备", "与「"+primary.name+"」属于同一执行链路。"+(far?"当前框选间隔较大，建议移至主按钮正上方或同一底部操作区。":"当前空间距离较近，建议保持同组并使用次级按钮样式。")+"保留可发现性，不必与主按钮等亮；实际是否适用于该操作需确认。",far?"warn":"info")}
+ else add(r.name+" · 战前准备","建议与对应的执行按钮成组；先标注执行按钮再判断位置。");
+ }
+ for(const r of by("定位辅助"))add(r.name+" · 定位辅助","若功能为回到当前进度，建议固定于楼层/列表浏览区右下角，仅偏离当前目标时显示，定位完成后隐藏。不要与战前准备强行对称；显隐逻辑待实机确认。");
+ for(const r of by("快捷操作"))if(primary)add(r.name+" · 主次操作","与「"+primary.name+"」可同组，但若页面目标为后者，应降低快捷操作的填充亮度或面积，保留足够热区；日常扫荡为核心目标时可反转主次。"+(r.score>=primary.score?"当前快捷操作显著指数不低于主操作，建议复核竞争。":""),r.score>=primary.score?"warn":"info");
+ for(const r of by("执行条件"))if(primary&&gap(r,primary)>.07)add(r.name+" · 执行条件","建议靠近「"+primary.name+"」，在执行前读清次数、费用或限制，不要为了强化按钮而弱化代价。","warn");
+ for(const r of by("决策信息"))if(primary)add(r.name+" · 决策信息","建议位于目标选择之后、执行区之前，按影响决策的程度组织文字；"+(center(r).y>center(primary).y?"当前位于主操作下方，建议复核阅读顺序。":"当前纵向顺序合理。"));
+ for(const r of by("预期收益"))add(r.name+" · 收益信息","与对应目标及条件成组，统一图标和数量对齐；若非当前核心目标，压缩装饰底板而非牺牲数量可读性。");
+ for(const r of by("独立辅助"))if(primary&&r.score>=primary.score-4)add(r.name+" · 辅助入口竞争","显著指数接近主操作；可降低底板亮度、装饰密度，保留标签与点击范围。","warn");
+ if(primary&&center(primary).y<.45)add(primary.name+" · 触达位置","主操作位于画面上半部；若为竖屏高频操作，建议评估下移至舒适触达区，实际热区和握持需真机验证。");
+ return out;
+}
+
 function findings(){if(!image)return[];let out=[];if(analysis.p95<.06)out.push({type:"warn",title:"整体像素变化较弱",text:"检查灰度下的局部文字与按钮对比；可能是低对比图，也可能是刻意的极简风格。"});if(!regions.length){out.push({type:"info",title:"先标注预期主焦点",text:"当前图已生成显著性模式；请框选核心、决策、辅助与装饰，才能对照设计意图。"});return out}let rs=regions.map(r=>({...r,...metric(r)})),core=rs.filter(r=>r.level===1),other=rs.filter(r=>r.level>1);if(!core.length)out.push({type:"warn",title:"没有标注 L1 核心",text:"明确玩家当前目标，并标出主操作或必须先读的关键信息。"});else if(!other.length)out.push({type:"info",title:"补充非核心区域",text:"需要至少一个非核心区域才能比较视觉竞争。"});else{let main=core.reduce((a,b)=>a.score>b.score?a:b),comp=other.filter(r=>r.level>=3&&r.score>=main.score-4);if(comp.length)out.push({type:"warn",title:"辅助/装饰可能与核心竞争",text:comp.map(r=>r.name+" "+r.score).join("、")+"；核心 "+main.name+" "+main.score+"。试着降低次要元素的局部对比、饱和度、纹理密度，或强化主操作的独立性。"});else out.push({type:"ok",title:"未发现明显 L3/L4 指数竞争",text:"仅限已标注区域；请在灰度、模糊模式及真实玩家首击测试中复核。"});let critical=other.filter(r=>r.level===2&&r.score<main.score-25);if(critical.length)out.push({type:"warn",title:"关键决策信息可能偏弱",text:critical.map(r=>r.name).join("、")+"；检查费用、属性和条件是否能在执行前读清。"});}
-let edges=rs.filter(r=>r.level<=2&&(r.x<.04||r.y<.06||r.x+r.w>.96||r.y+r.h>.94));if(edges.length)out.push({type:"warn",title:"核心/决策元素接近边缘",text:edges.map(r=>r.name).join("、")+"；检查真实设备安全区。当前安全区为示意。"});if(core.length>3)out.push({type:"info",title:"标注了多个 L1 核心",text:"如非战斗HUD等确有多核心的页面，尝试收敛第一视觉焦点，区分主目标与决策信息。"});return out}
+let edges=rs.filter(r=>r.level<=2&&(r.x<.04||r.y<.06||r.x+r.w>.96||r.y+r.h>.94));if(edges.length)out.push({type:"warn",title:"核心/决策元素接近边缘",text:edges.map(r=>r.name).join("、")+"；检查真实设备安全区。当前安全区为示意。"});if(core.length>3)out.push({type:"info",title:"标注了多个 L1 核心",text:"如非战斗HUD等确有多核心的页面，尝试收敛第一视觉焦点，区分主目标与决策信息。"});return out.concat(semanticFindings(rs).map(x=>({...x,title:"功能推断｜"+x.title})))}
 function diagnose(){let f=findings();$("#diagnostics").innerHTML=f.map(x=>'<div class="v-diag '+x.type+'"><b>'+esc(x.title)+'</b>'+esc(x.text)+'</div>').join("")+'<p class="muted">指数基于边缘、明度偏差和颜色差，按本图第95百分位归一化。不是注意力概率、可读性认证或跨图绝对分数。区域大小、背景和纹理均会影响指数。</p>'}
 const drop=$("#drop"),input=$("#imageFile");let nextCompare=false;function choose(c=false){nextCompare=c;input.value="";input.click()}drop.onclick=()=>choose();drop.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();choose()}};drop.ondragover=e=>{e.preventDefault();drop.classList.add("drag")};drop.ondragleave=()=>drop.classList.remove("drag");drop.ondrop=e=>{e.preventDefault();drop.classList.remove("drag");loadFile(e.dataTransfer.files[0])};input.onchange=()=>loadFile(input.files[0],nextCompare);$("#replace").onclick=()=>choose();$("#undo").onclick=()=>{regions.pop();drawOverlay();renderRegions();diagnose()};for(let id of ["showMarks","grid","safe"])$("#"+id).onchange=drawOverlay;document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>{let m=b.dataset.mode;if(m==="compare"&&!comparison){choose(true);return}if(m==="compare"&&comparison&&mode==="compare"){choose(true);return}mode=m;draw()});$("#pageType").onchange=()=>$("#preset").textContent=presets[$("#pageType").value];$("#pageType").onchange();
-function state(){return{version:"1.1",name:$("#pageName").value,type:$("#pageType").value,goal:$("#goal").value,focus:$("#focus").value,image:image?{name:image.name,width:image.w,height:image.h}:null,comparison:comparison?{name:comparison.name,width:comparison.w,height:comparison.h}:null,regions:regions.map(r=>({...r,...metric(r)})),findings:findings(),checks:rules.map(([id,title,q,s])=>({id,title,expected:window.UX_DATA.cases.find(c=>c.id===id)?.expected,question:q,suggestion:s,...(answers[id]||{status:"未检查",note:""})})),notes:$("#notes").value}}
+function state(){return{version:"1.2",name:$("#pageName").value,type:$("#pageType").value,goal:$("#goal").value,focus:$("#focus").value,image:image?{name:image.name,width:image.w,height:image.h}:null,comparison:comparison?{name:comparison.name,width:comparison.w,height:comparison.h}:null,regions:regions.map(r=>({...r,...metric(r)})),findings:findings(),checks:rules.map(([id,title,q,s])=>({id,title,expected:window.UX_DATA.cases.find(c=>c.id===id)?.expected,question:q,suggestion:s,...(answers[id]||{status:"未检查",note:""})})),notes:$("#notes").value}}
 function download(content,name,type){const u=URL.createObjectURL(new Blob([content],{type})),a=document.createElement("a");a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1500)}
 $("#session").onclick=()=>download(JSON.stringify(state(),null,2),"visual-review.json","application/json");
-$("#report").onclick=()=>{const d=state();let md="# 单界面视觉 UX 审查\n\n页面："+(d.name||"未填写")+"（"+d.type+"）\n\n截图："+(d.image?d.image.name+" / "+d.image.width+"×"+d.image.height:"未上传")+"\n\n玩家目标："+(d.goal||"未填写")+"\n\n预期焦点："+(d.focus||"未填写")+"\n\n## 区域层级\n\n"+(d.regions.map(r=>"- L"+r.level+" "+r.name+"：相对显著指数 "+r.score+"，高响应像素 "+r.hot+"%，区域占比 "+r.area+"%；坐标 "+[r.x,r.y,r.w,r.h].map(n=>n.toFixed(3)).join(", ")).join("\n")||"未标注")+"\n\n## 自动诊断（仅像素代理）\n\n"+(d.findings.map(f=>"- "+f.title+"："+f.text).join("\n")||"无截图")+"\n\n## 规范自查\n\n"+d.checks.map(c=>"- "+c.id+" "+c.title+"｜"+(c.status||"未检查")+(c.status==="不适用"&&!c.note?.trim()?"（缺少原因）":"")+"\n  - 观察："+(c.note||"未记录")+(c.status==="需优化"?"\n  - 修改方向："+c.suggestion:"")).join("\n")+"\n\n## 修改与复测\n\n"+(d.notes||"未填写")+"\n\n自动显著性不是眼动或语义识别。截图无法验证实际点击、跳转、异步状态、真实热区等。截图未包含在导出文件中。\n";download(md,"visual-review.md","text/markdown;charset=utf-8")};
+$("#report").onclick=()=>{const d=state();let md="# 单界面视觉 UX 审查\n\n页面："+(d.name||"未填写")+"（"+d.type+"）\n\n截图："+(d.image?d.image.name+" / "+d.image.width+"×"+d.image.height:"未上传")+"\n\n玩家目标："+(d.goal||"未填写")+"\n\n预期焦点："+(d.focus||"未填写")+"\n\n## 区域层级\n\n"+(d.regions.map(r=>"- L"+r.level+" "+r.name+"：相对显著指数 "+r.score+"，高响应像素 "+r.hot+"%，区域占比 "+r.area+"%；坐标 "+[r.x,r.y,r.w,r.h].map(n=>n.toFixed(3)).join(", ")).join("\n")||"未标注")+"\n\n## 自动诊断（像素代理与名称规则推断）\n\n"+(d.findings.map(f=>"- "+f.title+"："+f.text).join("\n")||"无截图")+"\n\n## 规范自查\n\n"+d.checks.map(c=>"- "+c.id+" "+c.title+"｜"+(c.status||"未检查")+(c.status==="不适用"&&!c.note?.trim()?"（缺少原因）":"")+"\n  - 观察："+(c.note||"未记录")+(c.status==="需优化"?"\n  - 修改方向："+c.suggestion:"")).join("\n")+"\n\n## 修改与复测\n\n"+(d.notes||"未填写")+"\n\n自动显著性不是眼动；功能建议基于人工名称与位置的规则推断，不是 AI 图像识别。截图无法验证实际点击、跳转、异步状态、真实热区等。截图未包含在导出文件中。\n";download(md,"visual-review.md","text/markdown;charset=utf-8")};
 showChecks();updateSummary();
+for(const id of ["goal","focus","pageName"]) $("#"+id).addEventListener("input",diagnose);
