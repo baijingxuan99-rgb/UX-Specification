@@ -1,0 +1,168 @@
+{
+  "type": "object",
+  "required": [
+    "page",
+    "goal",
+    "focus",
+    "summary",
+    "regions",
+    "suggestions"
+  ],
+  "properties": {
+    "page": {
+      "type": "string"
+    },
+    "goal": {
+      "type": "string"
+    },
+    "focus": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "regions": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "level",
+          "x",
+          "y",
+          "w",
+          "h"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "y": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "w": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "h": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": [
+          "region",
+          "kind",
+          "text",
+          "target"
+        ],
+        "properties": {
+          "region": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "enum": [
+              "移动",
+              "成组",
+              "弱化",
+              "强化",
+              "按需显示",
+              "待确认"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "properties": {
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "w": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "h": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            }
+          },
+          "rule": {
+            "enum": [
+              "UX01",
+              "UX02",
+              "UX03",
+              "UX04",
+              "UX05",
+              "UX06",
+              "UX07",
+              "UX08",
+              "UX09",
+              "UX10"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "P3"
+            ]
+          },
+          "evidence": {
+            "enum": [
+              "screenshot",
+              "inferred",
+              "tested"
+            ]
+          },
+          "verification": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
